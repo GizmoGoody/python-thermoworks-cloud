@@ -1,0 +1,64 @@
+# Fork only: this branch is never opened as a pull request.
+# Upstream runs pytest only on main and tags, so this workflow tests any branch on demand.
+# With a version, it also builds that branch and publishes it as a pre-release on this fork,
+# so a development build of the integration can install it before upstream releases it.
+name: Fork CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to test
+        required: true
+      version:
+        description: Optional pre-release version to publish, for example 2.1.0.dev1
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install .[dev]
+      - name: Lint
+        run: pylint $(git ls-files '*.py' ':!examples/*.py')
+      - name: Test
+        run: python -m pytest -q
+
+  prerelease:
+    needs: test
+    if: inputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Build
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: ${{ inputs.version }}
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/* --prerelease --target "$(git rev-parse HEAD)" \
+            --title "v$VERSION (fork pre-release)" --notes "Development build of ${{ inputs.ref }}."
